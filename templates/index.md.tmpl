@@ -1,0 +1,21 @@
+---
+page_title: "Provider: Strataplane"
+description: |-
+  Declarative OpenTofu and Terraform provider for Strataplane tenant control planes.
+---
+
+# Strataplane Provider
+
+Use the `strataplane` provider to manage Strataplane tenant bootstrap and control-plane resources declaratively: teams, local team memberships, service accounts, scoped API tokens, Cedar RBAC role bindings, agent enrollment tokens, mTLS client-certificate trust anchors, network zones, external connections, audit sinks, assistant LLM providers, and write-only secret versions.
+
+See [examples/tenant/main.tf](../examples/tenant/main.tf) for an end-to-end tenant configuration with OpenTofu state encryption.
+
+## Boundary
+
+This provider manages tenant-level bootstrap, access control, enrollment, and external integrations exposed by Strataplane's `/api/v1/*` management API. Strataplane's content-addressed `spec/` TOML tree (`layers/`, `routes/`, `secrets/*.toml` metadata, `policies/`, `settings/`, `monitors/`, `tests/`, `fabrics/`) stays in Strataplane's native change-set, validation, approval, and rollout workflow (`stratactl` or the Web UI). Operational and ephemeral state (rollouts, test runs, exploration sessions, agent actions, audit events) is not modeled as OpenTofu resources.
+
+## Example Usage
+
+{{ tffile "examples/provider/provider.tf" }}
+
+{{ .SchemaMarkdown | trimspace }}
