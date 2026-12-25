@@ -19,6 +19,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -28,12 +29,44 @@ const DefaultEndpoint = "https://app.strataplane.com"
 // ErrNotFound is returned when the Strataplane API responds with HTTP 404.
 var ErrNotFound = errors.New("strataplane: resource not found")
 
-// Diagnostic is a structured validation diagnostic inside an RFC 9457 Problem.
+// Diagnostic is a structured validation diagnostic inside an RFC 9457 Problem
+// or ChangeSet validation result.
 type Diagnostic struct {
-	Code    string `json:"code,omitempty"`
-	File    string `json:"file,omitempty"`
-	Path    string `json:"path,omitempty"`
-	Message string `json:"message,omitempty"`
+	Level    string  `json:"level,omitempty"`
+	Severity string  `json:"severity,omitempty"`
+	Code     string  `json:"code,omitempty"`
+	File     string  `json:"file,omitempty"`
+	Path     string  `json:"path,omitempty"`
+	Line     *uint32 `json:"line,omitempty"`
+	Message  string  `json:"message,omitempty"`
+}
+
+// FormatDiagnostics formats a slice of diagnostics into a concise human-readable summary.
+func FormatDiagnostics(diags []Diagnostic) string {
+	parts := make([]string, 0, len(diags))
+	for _, d := range diags {
+		if d.Message == "" {
+			continue
+		}
+		var loc string
+		switch {
+		case d.File != "" && d.Path != "":
+			loc = d.File + " (" + d.Path + ")"
+		case d.File != "":
+			loc = d.File
+		case d.Path != "":
+			loc = d.Path
+		}
+		if d.Line != nil && loc != "" {
+			loc = fmt.Sprintf("%s:%d", loc, *d.Line)
+		}
+		if loc != "" {
+			parts = append(parts, loc+": "+d.Message)
+		} else {
+			parts = append(parts, d.Message)
+		}
+	}
+	return strings.Join(parts, "; ")
 }
 
 // APIError captures an RFC 9457 Problem Details error returned by Strataplane.
@@ -62,16 +95,8 @@ func (e *APIError) Error() string {
 		msg += " (resource changed concurrently; refresh state and re-apply)"
 	}
 	if len(e.Diagnostics) > 0 {
-		parts := make([]string, 0, len(e.Diagnostics))
-		for _, d := range e.Diagnostics {
-			if d.Path != "" && d.Message != "" {
-				parts = append(parts, d.Path+": "+d.Message)
-			} else if d.Message != "" {
-				parts = append(parts, d.Message)
-			}
-		}
-		if len(parts) > 0 {
-			msg += " — " + strings.Join(parts, "; ")
+		if summary := FormatDiagnostics(e.Diagnostics); summary != "" {
+			msg += " — " + summary
 		}
 	}
 	if e.RequestID != "" {
@@ -82,21 +107,25 @@ func (e *APIError) Error() string {
 
 // Options configures a Strataplane REST client.
 type Options struct {
-	Endpoint   string
-	Token      string
-	UserAgent  string
-	CACertFile string
-	Timeout    time.Duration
+	Endpoint      string
+	Token         string
+	ApproverToken string
+	UserAgent     string
+	CACertFile    string
+	Timeout       time.Duration
 }
 
 // Client talks to a Strataplane control plane using a tenant-scoped API token.
 type Client struct {
-	endpoint  string
-	token     string
-	userAgent string
-	http      *http.Client
-	Backoff   time.Duration
-	Attempts  int
+	endpoint      string
+	token         string
+	approverToken string
+	userAgent     string
+	http          *http.Client
+	Backoff       time.Duration
+	PollInterval  time.Duration
+	Attempts      int
+	specMu        *sync.Mutex
 }
 
 // New constructs a validated Strataplane REST client.
@@ -125,13 +154,27 @@ func New(opts Options) (*Client, error) {
 		timeout = 60 * time.Second
 	}
 	return &Client{
-		endpoint:  strings.TrimRight(u.String(), "/"),
-		token:     token,
-		userAgent: opts.UserAgent,
-		http:      &http.Client{Transport: transport, Timeout: timeout},
-		Backoff:   time.Second,
-		Attempts:  6,
+		endpoint:      strings.TrimRight(u.String(), "/"),
+		token:         token,
+		approverToken: strings.TrimSpace(opts.ApproverToken),
+		userAgent:     opts.UserAgent,
+		http:          &http.Client{Transport: transport, Timeout: timeout},
+		Backoff:       time.Second,
+		PollInterval:  250 * time.Millisecond,
+		Attempts:      6,
+		specMu:        &sync.Mutex{},
 	}, nil
+}
+
+// Approver returns a client authenticated with ApproverToken when configured,
+// or the primary client otherwise.
+func (c *Client) Approver() *Client {
+	if c.approverToken == "" {
+		return c
+	}
+	clone := *c
+	clone.token = c.approverToken
+	return &clone
 }
 
 // TransportWithCA clones http.DefaultTransport with RFC 6761 .localhost

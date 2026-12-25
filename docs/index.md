@@ -6,13 +6,13 @@ description: |-
 
 # Strataplane Provider
 
-Use the `strataplane` provider to manage Strataplane tenant bootstrap and control-plane resources declaratively: teams, local team memberships, service accounts, scoped API tokens, Cedar RBAC role bindings, agent enrollment tokens, mTLS client-certificate trust anchors, network zones, external connections, audit sinks, assistant LLM providers, and write-only secret versions.
+Use the `strataplane` provider to manage Strataplane tenant bootstrap, control-plane resources, and ChangeSet-backed TOML specs declaratively: teams, local team memberships, service accounts, scoped API tokens, Cedar RBAC role bindings, agent enrollment tokens, mTLS client-certificate trust anchors, network zones, external connections, audit sinks, assistant LLM providers, write-only secret versions, and spec bundles/files.
 
 See [examples/tenant/main.tf](../examples/tenant/main.tf) for an end-to-end tenant configuration with OpenTofu state encryption.
 
 ## Boundary
 
-This provider manages tenant-level bootstrap, access control, enrollment, and external integrations exposed by Strataplane's `/api/v1/*` management API. Strataplane's content-addressed `spec/` TOML tree (`layers/`, `routes/`, `secrets/*.toml` metadata, `policies/`, `settings/`, `monitors/`, `tests/`, `fabrics/`) stays in Strataplane's native change-set, validation, approval, and rollout workflow (`stratactl` or the Web UI). Operational and ephemeral state (rollouts, test runs, exploration sessions, agent actions, audit events) is not modeled as OpenTofu resources.
+This provider manages tenant-level bootstrap, access control, enrollment, external integrations, and declarative TOML spec trees exposed by Strataplane's `/api/v1/*` management API. Spec resources (`strataplane_spec_bundle` and `strataplane_spec_file`) drive Strataplane's native ChangeSet workflow (L0–L3 validation, immutable revisions, approval policies, optional `approver_token` for four-eyes reviews, and rollouts) rather than bypassing it. Operational and ephemeral state (rollouts, test runs, exploration sessions, agent actions, audit events) is not modeled as OpenTofu resources.
 
 ## Example Usage
 
@@ -38,6 +38,7 @@ provider "strataplane" {
 
 ### Optional
 
+- `approver_token` (String, Sensitive) Optional second human admin/approver Strataplane API token (spk_...) used to approve spec change sets when four-eyes or review policies prevent self-approval; defaults to $STRATAPLANE_APPROVER_TOKEN.
 - `ca_cert_file` (String) Optional path to a PEM CA certificate bundle appended to system roots for self-hosted PKI; defaults to $STRATAPLANE_CA_CERT.
 - `endpoint` (String) Strataplane control-plane base URL (no trailing path); defaults to $STRATAPLANE_ENDPOINT or https://app.strataplane.com.
 - `timeout` (String) HTTP request timeout as a Go duration (e.g. 60s); defaults to $STRATAPLANE_TIMEOUT or 60s.

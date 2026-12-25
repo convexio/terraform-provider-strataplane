@@ -1,15 +1,16 @@
 # terraform-provider-strataplane
 
-Declarative OpenTofu and Terraform provider for **Strataplane** SaaS and self-hosted tenant control planes: teams, local team memberships, service accounts, scoped API tokens, Cedar RBAC role bindings, agent enrollment tokens, mTLS client-certificate trust anchors, network zones, external connections, audit log export sinks, assistant LLM providers, and write-only secret versions.
+Declarative OpenTofu and Terraform provider for **Strataplane** SaaS and self-hosted tenant control planes: teams, local team memberships, service accounts, scoped API tokens, Cedar RBAC role bindings, agent enrollment tokens, mTLS client-certificate trust anchors, network zones, external connections, audit log export sinks, assistant LLM providers, write-only secret versions, and ChangeSet-backed TOML spec bundles and files.
 
 Source address: `registry.opentofu.org/convexio/strataplane` (`convexio/strataplane`).
 
 ## Boundary
 
-This provider manages **tenant control-plane bootstrap, access governance, enrollment, and external integrations** via Strataplane's `/api/v1/*` management API.
+This provider manages **tenant control-plane bootstrap, access governance, enrollment, external integrations, and declarative TOML spec trees** via Strataplane's `/api/v1/*` management API.
 
-- **Managed here:** teams, local team memberships, service accounts, API tokens, Cedar role bindings, enrollment tokens, trust anchors, network zones, external connections (`inventory`, `directory`, `vault`, `cyberark`, `git`, `grafana-cloud`, `infoblox`, `grafana`, `prometheus`, `elasticsearch`, `catalog`), audit sinks, assistant LLM providers, and write-only secret values for declared Secrets.
-- **Not managed here:** Strataplane's content-addressed `spec/` TOML tree (`layers/`, `routes/`, `secrets/*.toml` metadata, `policies/`, `settings/`, `monitors/`, `tests/`, `fabrics/`) remains in Strataplane's native change-set, validation, approval, and rollout workflow (`stratactl` / UI). Operational and ephemeral state (rollouts, test/suite runs, exploration sessions, agent actions, audit events) also stays out of OpenTofu.
+- **Managed here:** teams, local team memberships, service accounts, API tokens, Cedar role bindings, enrollment tokens, trust anchors, network zones, external connections (`inventory`, `directory`, `vault`, `cyberark`, `git`, `grafana-cloud`, `infoblox`, `grafana`, `prometheus`, `elasticsearch`, `catalog`), audit sinks, assistant LLM providers, write-only secret values for declared Secrets, and ChangeSet-backed TOML spec bundles/files (`strataplane_spec_bundle`, `strataplane_spec_file`).
+- **How specs work:** `strataplane_spec_bundle` and `strataplane_spec_file` submit every edit through Strataplane's native ChangeSet API, preserving L0–L3 validation, immutable revisions, audit trail, approval policies, and rollouts. For large multi-team fleets with human review gates, `stratactl` + UI review workflows remain first-class; for IaC-driven single-tenant or bootstrap setups, `strataplane_spec_bundle` lets OpenTofu manage both tenant control-plane objects and specs together.
+- **Not managed here:** operational and ephemeral state (rollouts, test/suite runs, exploration sessions, agent actions, audit events).
 
 ## Configuration
 
@@ -26,7 +27,8 @@ terraform {
 
 provider "strataplane" {
   # Defaults to $STRATAPLANE_ENDPOINT (or https://app.strataplane.com),
-  # $STRATAPLANE_TOKEN, $STRATAPLANE_CA_CERT, and $STRATAPLANE_TIMEOUT.
+  # $STRATAPLANE_TOKEN, $STRATAPLANE_APPROVER_TOKEN, $STRATAPLANE_CA_CERT,
+  # and $STRATAPLANE_TIMEOUT.
   endpoint = "https://app.strataplane.com"
   token    = var.strataplane_token
 }
@@ -48,6 +50,8 @@ provider "strataplane" {
 | `strataplane_audit_sink` | `GET/POST /api/v1/audit/sinks`, `PATCH/DELETE /api/v1/audit/sinks/{id}` | `<audit_sink_id>` |
 | `strataplane_assistant_providers` | `GET/PUT /api/v1/assistant/providers` (`If-Match`) | `assistant_providers` |
 | `strataplane_secret_version` | `GET /api/v1/secrets/{name}`, `POST /api/v1/secrets/{name}/versions`, `POST .../disable` | `<secret_name>` |
+| `strataplane_spec_bundle` | `GET /api/v1/spec/revisions/{rev}/files`, `/api/v1/change-sets/*` (atomic ChangeSet) | `authoritative` or `<path1>,<path2>` |
+| `strataplane_spec_file` | `GET /api/v1/spec/revisions/{rev}/files`, `/api/v1/change-sets/*` | `<spec_path>` |
 
 ## Data Sources
 
@@ -55,10 +59,11 @@ provider "strataplane" {
 - `strataplane_users` — tenant members, optionally filtered by `query`.
 - `strataplane_hosts` — fleet hosts filtered by `selector`, `kind`, `owner`, or `availability`.
 - `strataplane_agents` — enrolled agent instances filtered by `selector`, `kind`, `health`, or `sync`.
+- `strataplane_spec_files` — spec TOML files in a revision (`latest` by default), optionally filtered by `prefix`, `path`, `kind`, `owner`, or `agent_kind`.
 
 ## Secret Hygiene
 
-- **Write-only inputs never enter state:** `strataplane_connection.credential_wo`, `strataplane_audit_sink.credential_wo`, `strataplane_assistant_providers.api_keys_wo`, and `strataplane_secret_version.value_wo` use OpenTofu/Terraform write-only attributes (`WriteOnly: true`) paired with `*_wo_version` rotation triggers so raw credentials never appear in state or plans.
+- **Write-only inputs never enter state:** `strataplane_connection.credential_wo`, `strataplane_audit_sink.credential_wo`, `strataplane_assistant_providers.api_keys_wo`, `strataplane_secret_version.value_wo`, `strataplane_spec_bundle.staged_secrets_wo`, and `strataplane_spec_file.staged_secret_value_wo` use OpenTofu/Terraform write-only attributes (`WriteOnly: true`) paired with `*_wo_version` triggers so raw credentials never appear in state or plans.
 - **One-time generated tokens:** `strataplane_api_token.token` and `strataplane_enrollment_token.token` are returned once on creation and marked `Sensitive: true`. Enable OpenTofu native `encryption {}` when managing these resources (see [examples/tenant/main.tf](examples/tenant/main.tf)).
 
 ## Build & Mirror

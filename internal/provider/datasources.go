@@ -364,3 +364,138 @@ func (d *agentsDataSource) Read(ctx context.Context, req datasource.ReadRequest,
 	cfg.Agents = out
 	resp.Diagnostics.Append(resp.State.Set(ctx, &cfg)...)
 }
+
+// ---------------------------------------------------------------------------
+// data.strataplane_spec_files
+// ---------------------------------------------------------------------------
+
+type specFilesDataSource struct{ c *client.Client }
+
+func newSpecFilesDataSource() datasource.DataSource { return &specFilesDataSource{} }
+
+type specFilesDataModel struct {
+	Revision         types.String        `tfsdk:"revision"`
+	ResolvedRevision types.Int64         `tfsdk:"resolved_revision"`
+	Prefix           types.String        `tfsdk:"prefix"`
+	Path             types.String        `tfsdk:"path"`
+	Kind             types.String        `tfsdk:"kind"`
+	Owner            types.String        `tfsdk:"owner"`
+	AgentKind        types.String        `tfsdk:"agent_kind"`
+	IncludeContent   types.Bool          `tfsdk:"include_content"`
+	Files            []specFileItemModel `tfsdk:"files"`
+}
+
+type specFileItemModel struct {
+	Path      types.String `tfsdk:"path"`
+	Hash      types.String `tfsdk:"hash"`
+	Size      types.Int64  `tfsdk:"size"`
+	Kind      types.String `tfsdk:"kind"`
+	Name      types.String `tfsdk:"name"`
+	Owner     types.String `tfsdk:"owner"`
+	AgentKind types.String `tfsdk:"agent_kind"`
+	Content   types.String `tfsdk:"content"`
+}
+
+func (d *specFilesDataSource) Metadata(_ context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse) {
+	resp.TypeName = req.ProviderTypeName + "_spec_files"
+}
+
+func (d *specFilesDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
+	resp.Schema = schema.Schema{
+		Description: "Lists spec TOML files in a Strataplane revision (`latest` by default) with optional filtering and canonical content.",
+		Attributes: map[string]schema.Attribute{
+			"revision": schema.StringAttribute{
+				Optional:    true,
+				Description: "Spec revision number (e.g. `12` or `r12`) or `latest` (default).",
+			},
+			"resolved_revision": schema.Int64Attribute{
+				Computed:    true,
+				Description: "Numeric revision ID returned by the control plane.",
+			},
+			"prefix": schema.StringAttribute{
+				Optional:    true,
+				Description: "Optional path prefix filter (e.g. `layers/`).",
+			},
+			"path": schema.StringAttribute{
+				Optional:    true,
+				Description: "Optional exact spec file path filter.",
+			},
+			"kind": schema.StringAttribute{
+				Optional:    true,
+				Description: "Optional spec object kind filter (e.g. `Layer`, `Route`, `Secret`, `Settings`).",
+			},
+			"owner": schema.StringAttribute{
+				Optional:    true,
+				Description: "Optional owner team slug filter.",
+			},
+			"agent_kind": schema.StringAttribute{
+				Optional:    true,
+				Description: "Optional agent kind filter (e.g. `telegraf`, `vector`).",
+			},
+			"include_content": schema.BoolAttribute{
+				Optional:    true,
+				Description: "Include canonical TOML `content` for each file (default `false`).",
+			},
+			"files": schema.ListNestedAttribute{
+				Computed:    true,
+				Description: "Matching spec files in the revision.",
+				NestedObject: schema.NestedAttributeObject{
+					Attributes: map[string]schema.Attribute{
+						"path":       schema.StringAttribute{Computed: true, Description: "Spec tree path."},
+						"hash":       schema.StringAttribute{Computed: true, Description: "Canonical SHA-256 hex digest."},
+						"size":       schema.Int64Attribute{Computed: true, Description: "Byte length of the canonical TOML file."},
+						"kind":       schema.StringAttribute{Computed: true, Description: "Spec object kind."},
+						"name":       schema.StringAttribute{Computed: true, Description: "Spec object metadata.name."},
+						"owner":      schema.StringAttribute{Computed: true, Description: "Owner team slug."},
+						"agent_kind": schema.StringAttribute{Computed: true, Description: "Agent kind for agent-scoped specs, or null."},
+						"content":    schema.StringAttribute{Computed: true, Description: "Canonical TOML content when `include_content` is true (or `path` is set)."},
+					},
+				},
+			},
+		},
+	}
+}
+
+func (d *specFilesDataSource) Configure(_ context.Context, req datasource.ConfigureRequest, resp *datasource.ConfigureResponse) {
+	d.c = configureClient(req.ProviderData, &resp.Diagnostics)
+}
+
+func (d *specFilesDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
+	var cfg specFilesDataModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &cfg)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	rev := cfg.Revision.ValueString()
+	if rev == "" {
+		rev = "latest"
+	}
+	res, err := d.c.ListSpecFiles(ctx, rev, client.SpecFilesFilter{
+		Prefix:         cfg.Prefix.ValueString(),
+		Path:           cfg.Path.ValueString(),
+		Kind:           cfg.Kind.ValueString(),
+		Owner:          cfg.Owner.ValueString(),
+		AgentKind:      cfg.AgentKind.ValueString(),
+		IncludeContent: cfg.IncludeContent.ValueBool(),
+	})
+	if err != nil {
+		resp.Diagnostics.AddError("List spec files failed", err.Error())
+		return
+	}
+	out := make([]specFileItemModel, 0, len(res.Items))
+	for _, f := range res.Items {
+		out = append(out, specFileItemModel{
+			Path:      types.StringValue(f.Path),
+			Hash:      types.StringValue(f.Hash),
+			Size:      types.Int64Value(f.Size),
+			Kind:      types.StringValue(f.Kind),
+			Name:      types.StringValue(f.Name),
+			Owner:     types.StringValue(f.Owner),
+			AgentKind: stringPtrToValue(f.AgentKind),
+			Content:   stringPtrToValue(f.Content),
+		})
+	}
+	cfg.ResolvedRevision = types.Int64Value(res.Revision)
+	cfg.Files = out
+	resp.Diagnostics.Append(resp.State.Set(ctx, &cfg)...)
+}

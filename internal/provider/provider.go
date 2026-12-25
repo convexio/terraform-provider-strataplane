@@ -17,10 +17,11 @@ import (
 )
 
 const (
-	EnvEndpoint = "STRATAPLANE_ENDPOINT"
-	EnvToken    = "STRATAPLANE_TOKEN"
-	EnvCACert   = "STRATAPLANE_CA_CERT"
-	EnvTimeout  = "STRATAPLANE_TIMEOUT"
+	EnvEndpoint      = "STRATAPLANE_ENDPOINT"
+	EnvToken         = "STRATAPLANE_TOKEN"
+	EnvApproverToken = "STRATAPLANE_APPROVER_TOKEN"
+	EnvCACert        = "STRATAPLANE_CA_CERT"
+	EnvTimeout       = "STRATAPLANE_TIMEOUT"
 )
 
 type strataplaneProvider struct {
@@ -33,10 +34,11 @@ func New(version string) func() provider.Provider {
 }
 
 type providerModel struct {
-	Endpoint   types.String `tfsdk:"endpoint"`
-	Token      types.String `tfsdk:"token"`
-	CACertFile types.String `tfsdk:"ca_cert_file"`
-	Timeout    types.String `tfsdk:"timeout"`
+	Endpoint      types.String `tfsdk:"endpoint"`
+	Token         types.String `tfsdk:"token"`
+	ApproverToken types.String `tfsdk:"approver_token"`
+	CACertFile    types.String `tfsdk:"ca_cert_file"`
+	Timeout       types.String `tfsdk:"timeout"`
 }
 
 func (p *strataplaneProvider) Metadata(_ context.Context, _ provider.MetadataRequest, resp *provider.MetadataResponse) {
@@ -46,7 +48,7 @@ func (p *strataplaneProvider) Metadata(_ context.Context, _ provider.MetadataReq
 
 func (p *strataplaneProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp *provider.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Declarative management of Strataplane SaaS and self-hosted tenant control-plane resources: teams, role bindings, service accounts, API tokens, enrollment tokens, trust anchors, network zones, external connections, audit sinks, assistant LLM providers, and write-only secret versions.",
+		Description: "Declarative management of Strataplane SaaS and self-hosted tenant control-plane resources and spec files: teams, role bindings, service accounts, API tokens, enrollment tokens, trust anchors, network zones, external connections, audit sinks, assistant LLM providers, write-only secret versions, and ChangeSet-backed TOML spec bundles/files.",
 		Attributes: map[string]schema.Attribute{
 			"endpoint": schema.StringAttribute{
 				Optional:    true,
@@ -56,6 +58,11 @@ func (p *strataplaneProvider) Schema(_ context.Context, _ provider.SchemaRequest
 				Optional:    true,
 				Sensitive:   true,
 				Description: "Tenant-scoped Strataplane API token (spk_...); defaults to $" + EnvToken + ".",
+			},
+			"approver_token": schema.StringAttribute{
+				Optional:    true,
+				Sensitive:   true,
+				Description: "Optional second human admin/approver Strataplane API token (spk_...) used to approve spec change sets when four-eyes or review policies prevent self-approval; defaults to $" + EnvApproverToken + ".",
 			},
 			"ca_cert_file": schema.StringAttribute{
 				Optional:    true,
@@ -75,12 +82,13 @@ func (p *strataplaneProvider) Configure(ctx context.Context, req provider.Config
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if m.Endpoint.IsUnknown() || m.Token.IsUnknown() || m.CACertFile.IsUnknown() || m.Timeout.IsUnknown() {
-		resp.Diagnostics.AddError("Unknown provider configuration", "endpoint, token, ca_cert_file, and timeout must be known at plan time.")
+	if m.Endpoint.IsUnknown() || m.Token.IsUnknown() || m.ApproverToken.IsUnknown() || m.CACertFile.IsUnknown() || m.Timeout.IsUnknown() {
+		resp.Diagnostics.AddError("Unknown provider configuration", "endpoint, token, approver_token, ca_cert_file, and timeout must be known at plan time.")
 		return
 	}
 	endpoint := os.Getenv(EnvEndpoint)
 	token := os.Getenv(EnvToken)
+	approverToken := os.Getenv(EnvApproverToken)
 	caCertFile := os.Getenv(EnvCACert)
 	timeoutRaw := os.Getenv(EnvTimeout)
 	if !m.Endpoint.IsNull() {
@@ -88,6 +96,9 @@ func (p *strataplaneProvider) Configure(ctx context.Context, req provider.Config
 	}
 	if !m.Token.IsNull() {
 		token = m.Token.ValueString()
+	}
+	if !m.ApproverToken.IsNull() {
+		approverToken = m.ApproverToken.ValueString()
 	}
 	if !m.CACertFile.IsNull() {
 		caCertFile = m.CACertFile.ValueString()
@@ -113,11 +124,12 @@ func (p *strataplaneProvider) Configure(ctx context.Context, req provider.Config
 		return
 	}
 	c, err := client.New(client.Options{
-		Endpoint:   endpoint,
-		Token:      token,
-		UserAgent:  "terraform-provider-strataplane/" + p.version,
-		CACertFile: caCertFile,
-		Timeout:    timeout,
+		Endpoint:      endpoint,
+		Token:         token,
+		ApproverToken: approverToken,
+		UserAgent:     "terraform-provider-strataplane/" + p.version,
+		CACertFile:    caCertFile,
+		Timeout:       timeout,
 	})
 	if err != nil {
 		resp.Diagnostics.AddError("Invalid provider configuration", err.Error())
@@ -141,6 +153,8 @@ func (p *strataplaneProvider) Resources(_ context.Context) []func() resource.Res
 		newAuditSinkResource,
 		newAssistantProvidersResource,
 		newSecretVersionResource,
+		newSpecBundleResource,
+		newSpecFileResource,
 	}
 }
 
@@ -150,5 +164,6 @@ func (p *strataplaneProvider) DataSources(_ context.Context) []func() datasource
 		newUsersDataSource,
 		newHostsDataSource,
 		newAgentsDataSource,
+		newSpecFilesDataSource,
 	}
 }
